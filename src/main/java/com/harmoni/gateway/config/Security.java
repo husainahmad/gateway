@@ -1,6 +1,8 @@
 package com.harmoni.gateway.config;
 
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Enumeration;
 import java.util.LinkedHashMap;
@@ -8,6 +10,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jwts;
@@ -21,7 +24,10 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.web.cors.CorsConfiguration;
@@ -50,8 +56,13 @@ public class Security {
                 .csrf(csrf -> csrf.disable())
                 .cors(cors -> cors.configurationSource(corsConfigurationSource))
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers("/api/v1/**").permitAll()
+                        .requestMatchers("/api/v1/auth/login", "/api/v1/auth/refresh-token").permitAll()
                         .requestMatchers("/actuator/health", "/actuator/info").permitAll()
+                        // The servlet container dispatches here when a route's downstream call
+                        // fails. Without this, an unreachable service turns into a 403 (the
+                        // error dispatch is itself denied) and clients read it as a revoked
+                        // session instead of a backend outage.
+                        .requestMatchers("/error").permitAll()
                         .anyRequest().authenticated()
                 )
                 .addFilterBefore(loggingFilter, UsernamePasswordAuthenticationFilter.class)
@@ -69,16 +80,27 @@ public class Security {
                                 Claims claims = parseToken(token);
                                 String username = claims.getSubject();
 
-                                Object rolesClaim = claims.get("roles");
-                                String roles = rolesClaim == null ? "" : rolesClaim.toString();
+                                String roles = roleNames(claims.get("roles"));
+                                String permissions = csv(claims.get("permissions"));
+                                String scopes = scopes(claims.get("scopes"));
 
                                 Object userIdClaim = claims.get("userId");
                                 String userId = userIdClaim == null ? "" : userIdClaim.toString();
 
+                                List<SimpleGrantedAuthority> authorities = new ArrayList<>();
+                                split(roles).forEach(role ->
+                                        authorities.add(new SimpleGrantedAuthority("ROLE_" + role)));
+                                split(permissions).forEach(permission ->
+                                        authorities.add(new SimpleGrantedAuthority(permission)));
+                                SecurityContextHolder.getContext().setAuthentication(
+                                        new UsernamePasswordAuthenticationToken(username, null, authorities));
+
                                 filterChain.doFilter(new HeaderAddingRequestWrapper(request,
                                         "X-Username", username,
                                         "X-User-Id", userId,
-                                        "X-Roles", roles), response);
+                                        "X-Roles", roles,
+                                        "X-Permissions", permissions,
+                                        "X-Scopes", scopes), response);
                                 return;
 
                             } catch (Exception e) {
@@ -90,7 +112,65 @@ public class Security {
                         filterChain.doFilter(request, response);
                     }
 
-                    private Claims parseToken(String token) {
+                            private String roleNames(Object claim) {
+                                if (claim instanceof Collection<?> collection) {
+                                    return collection.stream()
+                                            .map(this::roleName)
+                                            .filter(name -> name != null && !name.isBlank())
+                                            .collect(Collectors.joining(","));
+                                }
+                                return claim == null ? "" : claim.toString();
+                            }
+
+                            private String roleName(Object item) {
+                                if (item instanceof Map<?, ?> map) {
+                                    Object name = map.get("name");
+                                    return name == null ? null : name.toString();
+                                }
+                                return item == null ? null : item.toString();
+                            }
+
+                            private String scopes(Object claim) {
+                                if (claim instanceof Collection<?> collection) {
+                                    return collection.stream()
+                                            .map(this::scope)
+                                            .filter(scope -> scope != null && !scope.isBlank())
+                                            .collect(Collectors.joining(","));
+                                }
+                                return "";
+                            }
+
+                            private String scope(Object item) {
+                                if (item instanceof Map<?, ?> map) {
+                                    Object type = map.get("scopeType");
+                                    Object id = map.get("scopeId");
+                                    if (type != null && id != null) {
+                                        return type + ":" + id;
+                                    }
+                                }
+                                return null;
+                            }
+
+                            private String csv(Object claim) {
+                                if (claim instanceof Collection<?> collection) {
+                                    return collection.stream()
+                                            .map(String::valueOf)
+                                            .collect(Collectors.joining(","));
+                                }
+                                return claim == null ? "" : claim.toString();
+                            }
+
+                            private List<String> split(String csv) {
+                                if (csv == null || csv.isBlank()) {
+                                    return List.of();
+                                }
+                                return java.util.Arrays.stream(csv.split(","))
+                                        .map(String::trim)
+                                        .filter(value -> !value.isEmpty())
+                                        .toList();
+                            }
+
+                            private Claims parseToken(String token) {
                         return Jwts.parserBuilder()
                                 .setSigningKey(Keys.hmacShaKeyFor(Decoders.BASE64.decode(jwtProperties.secret())))
                                 .build()
@@ -145,7 +225,7 @@ public class Security {
         config.setAllowedOriginPatterns(List.of("*"));
         config.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         config.setAllowedHeaders(List.of("*"));
-        config.setExposedHeaders(List.of("X-Username", "X-User-Id", "X-Roles"));
+        config.setExposedHeaders(List.of("X-Username", "X-User-Id", "X-Roles", "X-Permissions", "X-Scopes"));
         config.setAllowCredentials(true);
         config.setMaxAge(3600L);
 

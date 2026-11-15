@@ -45,6 +45,16 @@ spring:
               predicates:
                 - Path=/api/v1/service/**
 
+            - id: product-service-table
+              uri: http://localhost:8082
+              predicates:
+                - Path=/api/v1/table/**
+
+            - id: product-service-floor
+              uri: http://localhost:8082
+              predicates:
+                - Path=/api/v1/floor/**
+
             - id: product-service-sku
               uri: http://localhost:8082
               predicates:
@@ -75,6 +85,16 @@ spring:
               predicates:
                 - Path=/api/v1/tier/**
 
+            - id: product-service-organization
+              uri: http://localhost:8082
+              predicates:
+                - Path=/api/v1/organization/**
+
+            - id: product-service-image
+              uri: http://localhost:8082
+              predicates:
+                - Path=/api/v1/image/**
+
             - id: product-service-promotion
               uri: http://localhost:8082
               predicates:
@@ -84,6 +104,27 @@ spring:
               uri: http://localhost:8082
               predicates:
                 - Path=/api/v1/order-item-discount/**
+
+
+            - id: product-service-kitchen-stores
+              uri: http://localhost:8082
+              predicates:
+                - Path=/api/v1/stores/**
+
+            - id: product-service-kitchen-stations
+              uri: http://localhost:8082
+              predicates:
+                - Path=/api/v1/kitchen-stations/**
+
+            - id: product-service-kitchen-printers
+              uri: http://localhost:8082
+              predicates:
+                - Path=/api/v1/kitchen-printers/**
+
+            - id: internal-kitchen-service
+              uri: http://localhost:8082
+              predicates:
+                - Path=/internal/v1/kitchen/**
 
             - id: order-service-order
               uri: http://localhost:8083
