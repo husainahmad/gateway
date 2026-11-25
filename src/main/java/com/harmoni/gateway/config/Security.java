@@ -21,6 +21,7 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletRequestWrapper;
 import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.http.HttpMethod;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -57,6 +58,13 @@ public class Security {
                 .cors(cors -> cors.configurationSource(corsConfigurationSource))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/api/v1/auth/login", "/api/v1/auth/refresh-token").permitAll()
+                        // Customer sign-in: phone lookup/create and token exchange are
+                        // the login step; the customer service validates the phone and
+                        // issues a customer-scoped JWT from there.
+                        .requestMatchers("/internal/v1/customer-token/**").permitAll()
+                        // ai-order searches with GET /api/v1/customers?search=<phone>
+                        .requestMatchers(HttpMethod.GET, "/api/v1/customers").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/customers").permitAll()
                         .requestMatchers("/actuator/health", "/actuator/info").permitAll()
                         // The servlet container dispatches here when a route's downstream call
                         // fails. Without this, an unreachable service turns into a 403 (the
@@ -73,43 +81,46 @@ public class Security {
                         // Extract JWT token from the request header
                         String authToken = request.getHeader("Authorization");
 
-                        if (authToken != null && authToken.startsWith("Bearer ")) {
-                            try {
-                                // Parse the token to extract username and roles
-                                String token = authToken.substring(7); // Remove "Bearer " prefix
-                                Claims claims = parseToken(token);
-                                String username = claims.getSubject();
-
-                                String roles = roleNames(claims.get("roles"));
-                                String permissions = csv(claims.get("permissions"));
-                                String scopes = scopes(claims.get("scopes"));
-
-                                Object userIdClaim = claims.get("userId");
-                                String userId = userIdClaim == null ? "" : userIdClaim.toString();
-
-                                List<SimpleGrantedAuthority> authorities = new ArrayList<>();
-                                split(roles).forEach(role ->
-                                        authorities.add(new SimpleGrantedAuthority("ROLE_" + role)));
-                                split(permissions).forEach(permission ->
-                                        authorities.add(new SimpleGrantedAuthority(permission)));
-                                SecurityContextHolder.getContext().setAuthentication(
-                                        new UsernamePasswordAuthenticationToken(username, null, authorities));
-
-                                filterChain.doFilter(new HeaderAddingRequestWrapper(request,
-                                        "X-Username", username,
-                                        "X-User-Id", userId,
-                                        "X-Roles", roles,
-                                        "X-Permissions", permissions,
-                                        "X-Scopes", scopes), response);
-                                return;
-
-                            } catch (Exception e) {
-                                response.sendError(HttpServletResponse.SC_UNAUTHORIZED, "Invalid token");
-                                return;
-                            }
+                        if (authToken == null || !authToken.startsWith("Bearer ")) {
+                            filterChain.doFilter(request, response);
+                            return;
                         }
 
-                        filterChain.doFilter(request, response);
+                        // Only token parsing belongs to the 401 path. The downstream
+                        // dispatch must run outside this try: catching the route's
+                        // ResourceAccessException here would report an unreachable
+                        // backend as "Invalid token", and clients would read that as a
+                        // revoked session instead of a service outage.
+                        Claims claims;
+                        try {
+                            claims = parseToken(authToken.substring(7)); // Remove "Bearer " prefix
+                        } catch (Exception e) {
+                            response.sendError(HttpServletResponse.SC_UNAUTHORIZED, "Invalid token");
+                            return;
+                        }
+
+                        String username = claims.getSubject();
+                        String roles = roleNames(claims.get("roles"));
+                        String permissions = csv(claims.get("permissions"));
+                        String scopes = scopes(claims.get("scopes"));
+
+                        Object userIdClaim = claims.get("userId");
+                        String userId = userIdClaim == null ? "" : userIdClaim.toString();
+
+                        List<SimpleGrantedAuthority> authorities = new ArrayList<>();
+                        split(roles).forEach(role ->
+                                authorities.add(new SimpleGrantedAuthority("ROLE_" + role)));
+                        split(permissions).forEach(permission ->
+                                authorities.add(new SimpleGrantedAuthority(permission)));
+                        SecurityContextHolder.getContext().setAuthentication(
+                                new UsernamePasswordAuthenticationToken(username, null, authorities));
+
+                        filterChain.doFilter(new HeaderAddingRequestWrapper(request,
+                                "X-Username", username,
+                                "X-User-Id", userId,
+                                "X-Roles", roles,
+                                "X-Permissions", permissions,
+                                "X-Scopes", scopes), response);
                     }
 
                             private String roleNames(Object claim) {

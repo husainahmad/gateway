@@ -146,6 +146,11 @@ spring:
               predicates:
                 - Path=/api/v1/reports/sales/**
 
+            - id: mcp-pos-server
+              uri: http://localhost:8087
+              predicates:
+                - Path=/api/v1/mcp/**
+
 management:
   endpoints:
     web:
