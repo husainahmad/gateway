@@ -165,7 +165,7 @@ harmoni:
       secret: ${harmoni.auth.encryption.salt}
   gateway:
     rate-limit:
-      max-requests: 100
+      max-requests: 1000
       window-seconds: 60
     logging:
       max-body-chars: 4096
